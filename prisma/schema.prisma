@@ -1,0 +1,259 @@
+// TPRM Q&A Monitoring & Testing Database Schema
+// Production-grade schema for Third-Party Risk Management
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// User model for Clerk integration
+model User {
+  id            String   @id @default(cuid())
+  clerkId       String   @unique
+  email         String   @unique
+  name          String?
+  role          UserRole @default(ANALYST)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  // Relationships
+  ownedVendors  Vendor[]
+  assignedExceptions Exception[]
+  reviews       Review[]
+  policyPacks   PolicyPack[]
+}
+
+// User roles in the TPRM system
+enum UserRole {
+  ADMIN
+  POLICY_OWNER
+  ANALYST
+  VENDOR_OWNER
+  AUDITOR
+}
+
+// Vendor master data
+model Vendor {
+  id              String   @id @default(cuid())
+  name            String
+  declaredTier    VendorTier
+  ownerId         String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  // Vendor attributes for risk assessment
+  attributes      Json?    // {data_types: [PII, PHI], volume: High, geos: [US, EU], criticality: High}
+  
+  // Relationships
+  owner           User?    @relation(fields: [ownerId], references: [id])
+  documents       Document[]
+  reviews         Review[]
+  ruleResults     RuleResult[]
+  exceptions      Exception[]
+  
+  @@map("vendors")
+}
+
+// Vendor risk tiers
+enum VendorTier {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+// Document types and metadata
+model Document {
+  id              String       @id @default(cuid())
+  vendorId        String
+  type            DocumentType
+  sha256          String       @unique
+  effectiveDate   DateTime?
+  expiryDate      DateTime?
+  issuer          String?
+  confidence      Float        @default(0.0) // Extraction confidence score
+  rawBlobUri      String?      // Storage URI for original document
+  extractedData   Json?        // Extracted key fields
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  
+  // Coverage information for insurance documents
+  coverage        Json?        // {aggregate: "$10_000_000", sublimits: {...}}
+  
+  // Relationships
+  vendor          Vendor       @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  ruleResults     RuleResult[]
+  
+  @@map("documents")
+}
+
+// Document classification types
+enum DocumentType {
+  SOC2
+  ISO27001
+  PCI
+  COI
+  CONTRACT
+  POLICY
+  DD_WORKSHEET
+  TERMINATION_PACK
+}
+
+// Review sessions for vendors
+model Review {
+  id              String       @id @default(cuid())
+  vendorId        String
+  type            ReviewType
+  reviewDate      DateTime
+  reviewerId      String?
+  status          ReviewStatus @default(PENDING)
+  score           Int?         // 0-100 overall score
+  durationMs      Int?         // Processing time in milliseconds
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  
+  // Relationships
+  vendor          Vendor       @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  reviewer        User?        @relation(fields: [reviewerId], references: [id])
+  ruleResults     RuleResult[]
+  exceptions      Exception[]
+  
+  @@map("reviews")
+}
+
+// Review types
+enum ReviewType {
+  ONBOARDING
+  ONGOING
+  TERMINATION
+}
+
+// Review status
+enum ReviewStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  FAILED
+}
+
+// Rule evaluation results
+model RuleResult {
+  id              String        @id @default(cuid())
+  ruleId          String
+  reviewId        String
+  vendorId        String
+  state           RuleState
+  outcome         RuleOutcome
+  severity        Severity
+  weight          Int
+  details         String?       // Detailed explanation
+  evidenceRefs    Json?         // References to evidence
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  
+  // Relationships
+  review          Review        @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+  vendor          Vendor        @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  document        Document?     @relation(fields: [documentId], references: [id])
+  documentId      String?
+  exception       Exception?
+  
+  @@map("rule_results")
+}
+
+// Rule evaluation states
+enum RuleState {
+  VALID_AT_REVIEW
+  CURRENT_STATE
+}
+
+// Rule outcomes
+enum RuleOutcome {
+  PASS
+  FAIL
+  WARN
+}
+
+// Severity levels
+enum Severity {
+  P1  // Critical - hard breach at review time
+  P2  // Warning - now expired but valid at review
+  P3  // Information - documentation hygiene
+}
+
+// Exception management
+model Exception {
+  id              String       @id @default(cuid())
+  ruleResultId    String       @unique
+  ownerId         String?
+  severity        Severity
+  dueDate         DateTime?
+  status          ExceptionStatus @default(OPEN)
+  notes           String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  
+  // SLA tracking
+  reminderSentAt  DateTime?
+  escalatedAt     DateTime?
+  resolvedAt      DateTime?
+  
+  // Relationships
+  ruleResult      RuleResult   @relation(fields: [ruleResultId], references: [id], onDelete: Cascade)
+  owner           User?        @relation(fields: [ownerId], references: [id])
+  vendor          Vendor       @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  review          Review       @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+  
+  // Foreign key fields for relations
+  vendorId        String
+  reviewId        String
+  
+  @@map("exceptions")
+}
+
+// Exception status
+enum ExceptionStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  WAIVED
+  ESCALATED
+}
+
+// Policy packs with DSL rules
+model PolicyPack {
+  id              String   @id @default(cuid())
+  version         String   // SemVer format
+  name            String
+  description     String?
+  ownerId         String?
+  dslBlob         String   // YAML DSL content
+  changelog       String?
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  // Relationships
+  owner           User?    @relation(fields: [ownerId], references: [id])
+  
+  @@unique([name, version])
+  @@map("policy_packs")
+}
+
+// Golden test datasets for validation
+model GoldenDataset {
+  id              String   @id @default(cuid())
+  name            String
+  description     String?
+  tier            VendorTier
+  fixture         Json     // Test data fixture
+  expectedOutcome Json     // Expected results
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  @@map("golden_datasets")
+}
