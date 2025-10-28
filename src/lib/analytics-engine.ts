@@ -3,7 +3,6 @@
 
 import { useUnifiedStore } from './unified-state';
 import { intelligentAutomation } from './intelligent-automation';
-import ZAI from 'z-ai-web-dev-sdk';
 
 export interface AnalyticsMetric {
   id: string;
@@ -104,25 +103,14 @@ export interface ComplianceReport {
 }
 
 class AnalyticsEngine {
-  private zai: ZAI | null = null;
   private metrics: Map<string, AnalyticsMetric> = new Map();
   private predictions: Map<string, RiskPrediction> = new Map();
   private trends: Map<string, TrendAnalysis> = new Map();
   private insights: Map<string, PortfolioInsight> = new Map();
 
   constructor() {
-    this.initializeAI();
     this.setupMetricsCalculation();
     this.startPeriodicAnalysis();
-  }
-
-  private async initializeAI() {
-    try {
-      this.zai = await ZAI.create();
-      console.log('Analytics AI engine initialized');
-    } catch (error) {
-      console.error('Failed to initialize analytics AI:', error);
-    }
   }
 
   private setupMetricsCalculation() {
@@ -299,10 +287,8 @@ class AnalyticsEngine {
     return 'critical';
   }
 
-  // Generate risk predictions using AI
+  // Generate risk predictions using API
   async generatePredictions(): Promise<void> {
-    if (!this.zai) return;
-
     const state = useUnifiedStore.getState();
     const vendors = Object.values(state.vendors.vendors);
 
@@ -317,63 +303,68 @@ class AnalyticsEngine {
   }
 
   private async predictVendorRisk(vendor: any): Promise<RiskPrediction> {
-    if (!this.zai) {
-      throw new Error('AI not initialized');
+    try {
+      const response = await fetch('/api/analytics', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          action: 'predictRisk',
+          data: { vendor }
+        })
+      });
+
+      if (!response.ok) {
+        throw new Error('Failed to fetch risk prediction');
+      }
+
+      const result = await response.json();
+      return result.prediction;
+    } catch (error) {
+      console.error('API call failed, using fallback prediction:', error);
+      
+      // Fallback prediction based on vendor data
+      const riskScore = vendor.currentScore || 50;
+      const probability = Math.max(0, Math.min(100, 100 - riskScore));
+      
+      return {
+        id: `pred_${vendor.id}_${Date.now()}`,
+        vendorId: vendor.id,
+        vendorName: vendor.name,
+        riskType: 'compliance',
+        probability,
+        impact: riskScore < 30 ? 'critical' : riskScore < 60 ? 'high' : 'medium',
+        timeframe: '90 days',
+        factors: [
+          {
+            name: 'Current Score',
+            weight: 0.4,
+            value: riskScore,
+            description: `Current compliance score is ${riskScore}`
+          },
+          {
+            name: 'Open Exceptions',
+            weight: 0.3,
+            value: vendor.openExceptions || 0,
+            description: `${vendor.openExceptions || 0} open exceptions`
+          },
+          {
+            name: 'Risk Level',
+            weight: 0.3,
+            value: vendor.riskLevel === 'HIGH' ? 80 : vendor.riskLevel === 'MEDIUM' ? 50 : 20,
+            description: `Declared risk level is ${vendor.riskLevel}`
+          }
+        ],
+        recommendations: [
+          'Review and update compliance documentation',
+          'Address open exceptions promptly',
+          'Schedule regular risk assessments'
+        ],
+        confidence: 0.7,
+        createdAt: new Date(),
+      };
     }
-
-    const prompt = `
-      Analyze this vendor's risk profile and predict potential compliance issues in the next 90 days:
-      
-      Vendor Data:
-      - Name: ${vendor.name}
-      - Tier: ${vendor.declaredTier}
-      - Current Score: ${vendor.currentScore}
-      - Risk Level: ${vendor.riskLevel}
-      - Open Exceptions: ${vendor.openExceptions}
-      - Documents: ${vendor.documents?.length || 0}
-      - Last Review: ${vendor.lastReviewDate}
-      - Attributes: ${JSON.stringify(vendor.attributes || {})}
-      
-      Provide:
-      1. Risk probability (0-100)
-      2. Impact level
-      3. Key risk factors with weights
-      4. Specific recommendations
-      5. Confidence level (0-100)
-      
-      Format as JSON.
-    `;
-
-    const completion = await this.zai.chat.completions.create({
-      messages: [
-        {
-          role: 'system',
-          content: 'You are a risk management expert. Analyze vendor data and provide predictive risk assessments.',
-        },
-        {
-          role: 'user',
-          content: prompt,
-        },
-      ],
-      temperature: 0.2,
-    });
-
-    const response = completion.choices[0]?.message?.content || '{}';
-    const analysis = JSON.parse(response);
-
-    return {
-      id: `pred_${vendor.id}_${Date.now()}`,
-      vendorId: vendor.id,
-      vendorName: vendor.name,
-      riskType: 'compliance',
-      probability: analysis.probability || 0,
-      impact: analysis.impact || 'medium',
-      timeframe: '90 days',
-      factors: analysis.factors || [],
-      recommendations: analysis.recommendations || [],
-      confidence: analysis.confidence || 0.5,
-      createdAt: new Date(),
-    };
   }
 
   // Run comprehensive analysis
@@ -469,63 +460,80 @@ class AnalyticsEngine {
   }
 
   private async generatePortfolioInsights(): Promise<void> {
-    if (!this.zai) return;
-
     const state = useUnifiedStore.getState();
     const vendors = Object.values(state.vendors.vendors);
     const metrics = Array.from(this.metrics.values());
 
-    const prompt = `
-      Analyze this TPRM portfolio data and generate actionable insights:
-      
-      Metrics Summary:
-      ${metrics.map(m => `- ${m.name}: ${m.value.toFixed(1)} ${m.unit} (trend: ${m.trend})`).join('\n')}
-      
-      Vendor Summary:
-      - Total vendors: ${vendors.length}
-      - High risk: ${vendors.filter(v => v.riskLevel === 'HIGH').length}
-      - Medium risk: ${vendors.filter(v => v.riskLevel === 'MEDIUM').length}
-      - Low risk: ${vendors.filter(v => v.riskLevel === 'LOW').length}
-      - Average score: ${vendors.reduce((sum, v) => sum + (v.currentScore || 0), 0) / vendors.length}
-      
-      Generate 3-5 high-impact insights with:
-      1. Type (opportunity/risk/efficiency/compliance)
-      2. Title and description
-      3. Impact and effort assessment
-      4. Actionable steps
-      5. Expected KPI impact
-      
-      Format as JSON array.
-    `;
-
     try {
-      const completion = await this.zai.chat.completions.create({
-        messages: [
-          {
-            role: 'system',
-            content: 'You are a TPRM business analyst. Provide actionable insights for portfolio optimization.',
-          },
-          {
-            role: 'user',
-            content: prompt,
-          },
-        ],
-        temperature: 0.3,
+      const response = await fetch('/api/analytics', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          action: 'generateInsights',
+          data: { vendors, metrics }
+        })
       });
 
-      const response = completion.choices[0]?.message?.content || '[]';
-      const insightsData = JSON.parse(response);
+      if (!response.ok) {
+        throw new Error('Failed to fetch portfolio insights');
+      }
 
-      insightsData.forEach((insightData: any) => {
-        const insight: PortfolioInsight = {
-          id: `insight_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-          ...insightData,
-          createdAt: new Date(),
-        };
+      const result = await response.json();
+      const insights = result.insights || [];
+
+      insights.forEach((insight: PortfolioInsight) => {
         this.insights.set(insight.id, insight);
       });
     } catch (error) {
       console.error('Failed to generate portfolio insights:', error);
+      
+      // Fallback insights
+      const fallbackInsights: PortfolioInsight[] = [
+        {
+          id: `insight_fallback_${Date.now()}_1`,
+          type: 'efficiency',
+          title: 'Automate Routine Reviews',
+          description: 'Implement automated reviews for low-risk vendors to reduce manual workload',
+          impact: 'medium',
+          effort: 'low',
+          timeframe: '30 days',
+          actionableSteps: [
+            'Identify low-risk vendors with consistent compliance',
+            'Set up automated review schedules',
+            'Configure exception handling for anomalies'
+          ],
+          stakeholders: ['TPRM Team', 'Vendor Owners'],
+          kpiImpact: [
+            { metric: 'STP Rate', expectedChange: 15 }
+          ],
+          createdAt: new Date(),
+        },
+        {
+          id: `insight_fallback_${Date.now()}_2`,
+          type: 'risk',
+          title: 'Focus on High-Risk Vendor Compliance',
+          description: 'Prioritize resources on vendors with declining compliance scores',
+          impact: 'high',
+          effort: 'medium',
+          timeframe: '60 days',
+          actionableSteps: [
+            'Review vendors with scores below 70',
+            'Schedule targeted assessments',
+            'Implement remediation plans'
+          ],
+          stakeholders: ['TPRM Team', 'Risk Management'],
+          kpiImpact: [
+            { metric: 'Compliance Score', expectedChange: 10 }
+          ],
+          createdAt: new Date(),
+        }
+      ];
+
+      fallbackInsights.forEach((insight) => {
+        this.insights.set(insight.id, insight);
+      });
     }
   }
 

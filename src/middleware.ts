@@ -1,16 +1,27 @@
-// Middleware completely disabled for demo mode
-// No authentication logic - bypass everything for demo
+import { clerkMiddleware, createRouteMatcher } from '@clerk/nextjs/server';
+import { isDemoMode, isClerkConfigured } from './lib/auth-config';
 
-export default function middleware(request: Request) {
-  // No middleware logic - allow all requests
-  return;
-}
+const isPublicRoute = createRouteMatcher([
+  '/',
+  '/api/webhooks(.*)',
+  '/sign-in(.*)',
+  '/sign-up(.*)',
+  '/api/health(.*)',
+  '/api/security/status(.*)',
+]);
+
+export default clerkMiddleware((auth, req) => {
+  // In demo mode or when Clerk is not configured, allow all requests
+  if (isDemoMode || !isClerkConfigured()) {
+    return;
+  }
+  
+  // In production with Clerk configured, protect non-public routes
+  if (!isPublicRoute(req)) {
+    auth().protect();
+  }
+});
 
 export const config = {
-  matcher: [
-    // Skip Next.js internals and all static files, unless found in search params
-    "/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)",
-    // Always run for API routes
-    "/(api|trpc)(.*)",
-  ],
+  matcher: ['/((?!.*\\..*|_next).*)', '/', '/(api|trpc)(.*)'],
 };

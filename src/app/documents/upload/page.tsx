@@ -1,8 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { auth } from "@clerk/nextjs/server";
-import { redirect } from "next/navigation";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,6 +10,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Upload, FileText, AlertCircle, CheckCircle } from "lucide-react";
 import Link from "next/link";
+import { ProtectedRoute } from "@/components/auth/protected-route";
+import { isDemoMode } from "@/lib/auth-config";
 
 export default function DocumentUpload() {
   const [file, setFile] = useState<File | null>(null);
@@ -81,18 +81,24 @@ export default function DocumentUpload() {
   };
 
   return (
-    <div className="container mx-auto p-6 max-w-2xl">
-      <div className="mb-6">
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-3xl font-bold">Upload Document</h1>
-            <p className="text-gray-600">Add new documents for vendor compliance monitoring</p>
+    <ProtectedRoute>
+      <div className="container mx-auto p-6 max-w-2xl">
+        <div className="mb-6">
+          <div className="flex items-center justify-between">
+            <div>
+              <h1 className="text-3xl font-bold">Upload Document</h1>
+              <p className="text-gray-600">Add new documents for vendor compliance monitoring</p>
+              {isDemoMode && (
+                <Badge variant="outline" className="mt-2 text-blue-600 border-blue-200">
+                  Demo Mode - Upload is simulated
+                </Badge>
+              )}
+            </div>
+            <Button variant="outline" asChild>
+              <Link href="/dashboard">Back to Dashboard</Link>
+            </Button>
           </div>
-          <Button variant="outline" asChild>
-            <Link href="/dashboard">Back to Dashboard</Link>
-          </Button>
         </div>
-      </div>
 
       <Card>
         <CardHeader>
@@ -322,6 +328,7 @@ export default function DocumentUpload() {
           </div>
         </CardContent>
       </Card>
-    </div>
+      </div>
+    </ProtectedRoute>
   );
 }

@@ -36,9 +36,14 @@ export enum EventType {
   EXCEPTION_ESCALATED = 'exception.escalated',
   
   // Vendor Events
- _VENDOR_ONBOARDED = 'vendor.onboarded',
+  VENDOR_ONBOARDED = 'vendor.onboarded',
   VENDOR_RISK_CHANGED = 'vendor.risk_changed',
   VENDOR_TIER_CHANGED = 'vendor.tier_changed',
+  
+  // User Events
+  USER_AUTHENTICATED = 'user.authenticated',
+  USER_LOGOUT = 'user.logout',
+  USER_PREFERENCES_UPDATED = 'user.preferences_updated',
   
   // System Events
   SYSTEM_ALERT = 'system.alert',
@@ -95,8 +100,13 @@ class EventSystem {
     this.handlers.set(eventType, filtered);
   }
 
-  // Publish event
+  // Publish event (alias for emit for compatibility)
   async publish(event: Omit<SystemEvent, 'id' | 'timestamp'>): Promise<void> {
+    await this.emit(event);
+  }
+
+  // Emit event (main method)
+  async emit(event: Omit<SystemEvent, 'id' | 'timestamp'>): Promise<void> {
     const systemEvent: SystemEvent = {
       ...event,
       id: `evt_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
